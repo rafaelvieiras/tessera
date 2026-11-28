@@ -5,13 +5,16 @@
   "theme": {
     "mode": "auto",
     "accent": "#7dd3fc",
-    "density": "comfortable"
+    "density": "compact"
   },
   "layout": {
     "columns": 0
   },
   "refresh_seconds": 30,
   "show_status": true,
+  "defaults": {
+    "endpoint_kind": "public"
+  },
   "groups": [
     {
       "id": "media",
@@ -29,8 +32,11 @@
       "name": "Media server",
       "group": "media",
       "description": "Movies and shows",
-      "icon": "film",
-      "tags": ["streaming"],
+      "icon": "plex",
+      "tags": [
+        "nashome",
+        "streaming"
+      ],
       "endpoints": [
         {
           "kind": "lan",
@@ -46,14 +52,15 @@
       "health": {
         "method": "HEAD",
         "timeout_ms": 4000
-      }
+      },
+      "endpoint_kind": "public"
     },
     {
       "id": "hypervisor",
       "name": "Hypervisor",
       "group": "infra",
       "description": "Host console",
-      "icon": "server",
+      "icon": "unraid",
       "endpoints": [
         {
           "kind": "lan",
@@ -68,8 +75,39 @@
         }
       ],
       "health": {
-        "expect_status": [200, 401, 403],
+        "expect_status": [
+          200,
+          401,
+          403
+        ],
         "timeout_ms": 3000
+      },
+      "tags": [
+        "nashome"
+      ]
+    },
+    {
+      "id": "auth-portal",
+      "name": "Auth portal",
+      "group": "infra",
+      "description": "Single sign-on in front of the rest",
+      "icon": "authelia",
+      "tags": [
+        "moon",
+        "infra"
+      ],
+      "endpoints": [
+        {
+          "kind": "public",
+          "label": "Public",
+          "url": "https://auth.example.com"
+        }
+      ],
+      "health": {
+        "expect_status": [
+          200,
+          302
+        ]
       }
     }
   ]

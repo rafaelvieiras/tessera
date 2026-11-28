@@ -14,11 +14,31 @@ rules that are enforced and the defaults that are implied.
 | `layout` | object | see below | Grid settings. |
 | `refresh_seconds` | int | `30` | How often the page asks `/api/status` again. `0` disables polling. Capped at `3600`. |
 | `show_status` | bool | `true` | Draw the reachability dot on each endpoint. |
+| `defaults` | object | see below | Settings every service inherits. |
 | `groups` | array | `[]` | Optional headings. |
 | `services` | array | `[]` | The tiles. |
 
 Unknown fields are **rejected**. A typo is an error, not a silent drop — the next
 save from the UI would otherwise erase it and nobody would notice.
+
+## `defaults`
+
+| field | values | default |
+|---|---|---|
+| `endpoint_kind` | `public`, `lan`, `mesh` | `public` |
+
+`public` is the default on purpose: a public name works from anywhere, while a
+LAN address stops working the moment the phone leaves the house. A card that
+opens the wrong address half the time is worse than one that always takes the
+route that works.
+
+```json
+"defaults": { "endpoint_kind": "public" }
+```
+
+A service overrides it with `services[].endpoint_kind`. The other endpoints of
+the card are still rendered, so a wrong guess is one click away, and the status
+poll points the tile at whichever endpoint answered.
 
 ## `theme`
 
@@ -60,8 +80,9 @@ no services is not rendered at all.
 | `id` | no | Derived from the name (lowercase, dashes) when omitted. Must be unique; it is the key the status poll uses. |
 | `group` | no | A `groups[].id`. Empty means the trailing section. |
 | `description` | no | One or two lines; clamped to two in the card. |
-| `icon` | no | A name from `/api/meta`. An unknown name renders a monogram of the service name, never a blank square. |
-| `tags` | no | Free text, rendered as small chips. |
+| `icon` | no | A brand mark or a pictogram, as listed in `/api/meta` (`logos` and `icons`). An unknown name renders a monogram of the service name, never a blank square. |
+| `endpoint_kind` | no | `public`, `lan` or `mesh`; overrides `defaults.endpoint_kind`. Must name an endpoint the service actually has. |
+| `tags` | no | Free text, rendered as small chips on the card and as filter buttons above the grid. |
 | `endpoints` | yes | At least one, see below. |
 | `health` | no | Per-service health-check tuning. |
 
@@ -72,7 +93,7 @@ the document is the tie-breaker, so editing the file does not shuffle the page.
 
 | field | required | notes |
 |---|---|---|
-| `kind` | no | `lan`, `mesh` or `public`. Defaults to `lan` for the first endpoint and `public` for the rest. |
+| `kind` | no | `lan`, `mesh` or `public`. Defaults to `defaults.endpoint_kind` (`public` unless the document says otherwise). |
 | `url` | yes | `http` or `https`, with a host. Trailing paths and query strings are allowed. |
 | `label` | no | Defaults to `LAN`, `Mesh` or `Public`. |
 | `probe` | no | Check this URL for reachability instead of `url`. Useful when the card opens a UI but the service exposes `/healthz`. |
@@ -83,13 +104,31 @@ the status poll reports on, and duplicate kinds would leave no answer to
 
 ### Which endpoint opens first
 
-| visitor | order |
-|---|---|
-| from a private or overlay address | `lan` → `mesh` → `public` |
-| from anywhere else | `public` → `mesh` → `lan` |
+The preferred kind comes from the service, then from `defaults.endpoint_kind`:
 
-Both are always rendered in the card. The order decides the tile's main link; the
-status poll overrides it when the preferred endpoint does not answer.
+| source | example | order |
+|---|---|---|
+| `services[].endpoint_kind` | `"lan"` | `lan` → `public` → `mesh` |
+| `defaults.endpoint_kind` | `"public"` | `public` → `lan` → `mesh` |
+
+Every endpoint is always rendered in the card; the order decides which one the
+tile opens first and which one the status poll falls back to. The order travels
+with the card (`data-order`), so the script never needs to know the config.
+
+## Brand marks
+
+`/api/meta` lists two vocabularies for `services[].icon`:
+
+- `logos`: brand marks shipped in the binary and served from
+  `/assets/logos/<name>.svg` with a year-long immutable cache. The version is a
+  hash of the whole set, so changing one mark invalidates every URL at once.
+- `icons`: the curated pictogram set, inlined in the page as SVG. No request,
+  and it inherits the text color, so it follows the theme.
+
+Marks are files rather than inline markup because a few carry gradients and long
+paths; pictograms are inline because they are tiny and must not cost a request.
+The tile stays light in both themes: a mark drawn for a white page would vanish
+on a dark one.
 
 ## `services[].health`
 
@@ -100,10 +139,24 @@ status poll overrides it when the preferred endpoint does not answer.
 | `timeout_ms` | `4000` | `0`–`30000`. A cold container behind a TLS handshake can take seconds for the first byte; too small a value paints a healthy service red. |
 | `expect_status` | – | List of accepted codes. When empty, **anything below 500 counts as alive** — a login wall (401/403) is a running service. |
 
+## Tags and filtering
+
+`tags` are free text. The page renders:
+
+- a chip per tag above the grid, with how many services carry it, as a link to
+  `#tag=<name>`;
+- the same tags on each card, also links.
+
+Filtering is client-side and progressive: the links only change the URL hash, an
+inline script hides the cards that do not match and the groups left empty. With
+JavaScript off, every card is visible and the chips do nothing harmful. A tag
+written on a card is itself a filter link, so a card is enough to narrow the page
+to its machine or its role.
+
 ## Endpoint ordering inside a card
 
-Endpoints of one service are sorted by the visitor's priority order, so the
-preferred one is always first and marked as primary.
+Endpoints are sorted by the preferred kind (`services[].endpoint_kind`, then
+`defaults.endpoint_kind`), so the preferred one is first and marked as primary.
 
 ## Examples
 

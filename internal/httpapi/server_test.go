@@ -111,18 +111,19 @@ func TestPageIsServedFromCache(t *testing.T) {
 	}
 }
 
-func TestPageVariantFollowsOrigin(t *testing.T) {
+func TestPageOffersThePreferredEndpointWhoeverAsks(t *testing.T) {
 	h := newHarness(t, false)
-	// The default document has one service with a LAN and a public endpoint.
-	internalBody := readBody(t, h.do(t, http.MethodGet, "/", "", nil))
-	externalBody := readBody(t, h.do(t, http.MethodGet, "/", "", map[string]string{
+	// The preference is a property of the config, not of who is looking: the
+	// same document is served to every visitor.
+	first := readBody(t, h.do(t, http.MethodGet, "/", "", nil))
+	second := readBody(t, h.do(t, http.MethodGet, "/", "", map[string]string{
 		"X-Forwarded-For": "203.0.113.7",
 	}))
-	if !strings.Contains(internalBody, `data-primary="lan"`) {
-		t.Error("an internal visitor should get the LAN address first")
+	if first != second {
+		t.Error("the page still depends on the visitor address")
 	}
-	if !strings.Contains(externalBody, `data-primary="public"`) {
-		t.Error("an external visitor should get the public address first")
+	if !strings.Contains(first, `data-primary="public"`) {
+		t.Error("the default card should offer the public endpoint first")
 	}
 }
 
@@ -296,40 +297,6 @@ func TestAssetIsCachedForever(t *testing.T) {
 	_ = readBody(t, resp)
 }
 
-func TestOriginDetection(t *testing.T) {
-	cases := []struct {
-		name    string
-		host    string
-		remote  string
-		headers map[string]string
-		want    render.Origin
-	}{
-		{"loopback host", "127.0.0.1:8080", "", nil, render.OriginInternal},
-		{"rfc1918", "192.168.1.5", "", nil, render.OriginInternal},
-		{"overlay", "100.93.182.83:8484", "", nil, render.OriginInternal},
-		{"localhost name", "localhost", "", nil, render.OriginInternal},
-		{"public host", "dash.example.com", "", nil, render.OriginExternal},
-		{"public ip", "203.0.113.9", "", nil, render.OriginExternal},
-		{"overlay via proxy", "dash.example.com", "", map[string]string{"X-Forwarded-For": "100.93.6.198"}, render.OriginInternal},
-		{"public via proxy", "dash.example.com", "", map[string]string{"X-Forwarded-For": "203.0.113.7, 10.0.0.1"}, render.OriginExternal},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			req.Host = tc.host
-			if tc.remote != "" {
-				req.RemoteAddr = tc.remote
-			}
-			for k, v := range tc.headers {
-				req.Header.Set(k, v)
-			}
-			if got := originOf(req); got != tc.want {
-				t.Fatalf("originOf = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestStatusSkipsServicesThatOptOut(t *testing.T) {
 	h := newHarness(t, false)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -357,5 +324,47 @@ func TestStatusSkipsServicesThatOptOut(t *testing.T) {
 	}
 	if got, ok := status.Services["asleep"]; ok {
 		t.Errorf("a service with health.enabled=false was probed: %+v", got)
+	}
+}
+
+func TestLogoIsServedAndCachedForever(t *testing.T) {
+	h := newHarness(t, false)
+	resp := h.do(t, http.MethodGet, "/assets/logos/gitea.svg", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "image/svg+xml") {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("Cache-Control = %q", cc)
+	}
+	if body := readBody(t, resp); !strings.Contains(body, "<svg") {
+		t.Fatalf("body is not an SVG: %q", body)
+	}
+}
+
+func TestUnknownLogoIs404(t *testing.T) {
+	h := newHarness(t, false)
+	resp := h.do(t, http.MethodGet, "/assets/logos/nope.svg", "", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestMetaOffersMarksAndPictograms(t *testing.T) {
+	h := newHarness(t, false)
+	body := readBody(t, h.do(t, http.MethodGet, "/api/meta", "", nil))
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(body), &meta); err != nil {
+		t.Fatalf("meta is not JSON: %v", err)
+	}
+	logos, _ := meta["logos"].([]any)
+	if len(logos) == 0 {
+		t.Fatal("the editor cannot offer brand marks")
+	}
+	icons, _ := meta["icons"].([]any)
+	if len(icons) == 0 {
+		t.Fatal("the editor cannot offer pictograms")
 	}
 }

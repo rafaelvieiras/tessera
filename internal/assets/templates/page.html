@@ -22,7 +22,14 @@
     <button class="btn" id="tessera-edit" type="button"{{if .ReadOnly}} hidden{{end}} aria-haspopup="dialog">Edit</button>
   </div>
 </header>
+{{if .Tags}}
+<nav class="filters" id="tessera-tags" aria-label="Filter by tag">
+  <a class="chip chip--on" href="#" data-tag="">All<span class="chip__n">{{.ServiceCount}}</span></a>
+  {{range .Tags}}<a class="chip" href="#tag={{.Name}}" data-tag="{{.Name}}">{{.Name}}<span class="chip__n">{{.Count}}</span></a>{{end}}
+</nav>
+{{end}}
 <main>
+<p class="empty" id="tessera-empty" hidden>No service carries this tag.</p>
 {{range .Sections}}
   <section class="group">
     <h2 class="group__title">{{.Name}}</h2>
@@ -40,7 +47,7 @@
   <span id="tessera-updated"></span>
 </footer>
 <div id="tessera-editor" hidden></div>
-<div id="tessera-data" hidden data-refresh="{{.RefreshSeconds}}" data-order="{{.EndpointOrder}}" data-editor="/assets/editor.js?v={{.AssetVersion}}"></div>
+<div id="tessera-data" hidden data-refresh="{{.RefreshSeconds}}" data-editor="/assets/editor.js?v={{.AssetVersion}}"></div>
 <script>{{.StatusScript}}</script>
 </body>
 </html>

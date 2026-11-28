@@ -15,14 +15,17 @@
 	var host = document.getElementById('tessera-data');
 	if (!host) return;
 	var every = parseInt(host.getAttribute('data-refresh') || '0', 10);
-	var order = (host.getAttribute('data-order') || 'lan,mesh,public').split(',');
+
 	var pill = document.getElementById('tessera-status');
 	var pillDot = document.getElementById('tessera-status-dot');
 	var pillText = document.getElementById('tessera-status-text');
 	var updated = document.getElementById('tessera-updated');
 	var cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
 
-	function rank(kind) {
+	// Each card carries its own endpoint order (preferred kind first), because
+	// the preference is per service, not per visitor.
+	function rank(card, kind) {
+		var order = (card.getAttribute('data-order') || 'public,lan,mesh').split(',');
 		var i = order.indexOf(kind);
 		return i < 0 ? order.length : i;
 	}
@@ -64,9 +67,9 @@
 			for (var i = 0; i < alive.length; i++) {
 				if (alive[i].getAttribute('data-kind') === preferred) { chosen = alive[i]; break; }
 			}
-			if (rank(chosen.getAttribute('data-kind')) > rank(preferred)) {
+			if (rank(card, chosen.getAttribute('data-kind')) > rank(card, preferred)) {
 				chosen = alive.slice().sort(function (x, y) {
-					return rank(x.getAttribute('data-kind')) - rank(y.getAttribute('data-kind'));
+					return rank(card, x.getAttribute('data-kind')) - rank(card, y.getAttribute('data-kind'));
 				})[0];
 			}
 			var href = chosen.getAttribute('data-url');
@@ -98,6 +101,42 @@
 
 	tick();
 	if (every > 0) setInterval(tick, every * 1000);
+
+	// Tag filter. The chips are links to #tag=<name>, so the choice survives a
+	// reload and works with the back button; this only does the hiding.
+	var chips = Array.prototype.slice.call(document.querySelectorAll('#tessera-tags [data-tag]'));
+	var groups = Array.prototype.slice.call(document.querySelectorAll('.group'));
+	var empty = document.getElementById('tessera-empty');
+
+	function applyTag() {
+		var match = /(?:^#|&)tag=([^&]*)/.exec(window.location.hash);
+		var tag = match ? decodeURIComponent(match[1]) : '';
+		var shown = 0;
+
+		cards.forEach(function (card) {
+			var tags = (card.getAttribute('data-tags') || '').split(' ');
+			var ok = !tag || tags.indexOf(tag) >= 0;
+			card.hidden = !ok;
+			if (ok) shown++;
+		});
+		groups.forEach(function (group) {
+			var any = group.querySelector('.card:not([hidden])');
+			group.hidden = !any;
+		});
+		chips.forEach(function (chip) {
+			var on = (chip.getAttribute('data-tag') || '') === tag;
+			chip.classList.toggle('chip--on', on);
+			chip.setAttribute('aria-current', on ? 'true' : 'false');
+		});
+		if (empty) empty.hidden = shown > 0;
+		if (pillText && !tag) { /* the pill already counts every measured endpoint */ }
+		document.documentElement.setAttribute('data-filter', tag);
+	}
+
+	if (chips.length) {
+		applyTag();
+		window.addEventListener('hashchange', applyTag);
+	}
 
 	// The editor is a separate module, fetched only when someone asks to edit.
 	var edit = document.getElementById('tessera-edit');

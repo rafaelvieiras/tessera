@@ -55,36 +55,131 @@ func newBuilder(t *testing.T) *Builder {
 	return b
 }
 
-func TestBuildPrefersLANWhenInternal(t *testing.T) {
-	b := newBuilder(t)
-	pages, err := b.Build(testConfig())
+func TestBuildPrefersPublicByDefault(t *testing.T) {
+	page, err := newBuilder(t).Build(testConfig())
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	internal := string(pages[OriginInternal].Identity)
-	external := string(pages[OriginExternal].Identity)
+	body := string(page.Identity)
 
-	if !strings.Contains(internal, `data-primary="lan"`) {
-		t.Error("internal page should prefer the LAN endpoint")
+	if !strings.Contains(body, `data-primary="public"`) {
+		t.Error("a card should offer the public endpoint first by default")
 	}
-	if !strings.Contains(external, `data-primary="public"`) {
-		t.Error("external page should prefer the public endpoint")
-	}
-	// Both addresses are always rendered, whatever the preference.
+	// The other address is still rendered: losing one must not mean a dead tile.
 	for _, want := range []string{"http://10.0.0.5:8096", "https://left.example.com"} {
-		if !strings.Contains(internal, want) || !strings.Contains(external, want) {
+		if !strings.Contains(body, want) {
 			t.Errorf("page is missing %s", want)
 		}
 	}
 }
 
+func TestBuildHonoursPerServiceAndGlobalKind(t *testing.T) {
+	cfg := testConfig()
+	cfg.Defaults = &config.Defaults{EndpointKind: config.KindLAN}
+	// "left" overrides the global default; "right" inherits it.
+	cfg.Services[0].EndpointKind = config.KindPublic
+	cfg.Services = append(cfg.Services, config.Service{
+		ID:    "right",
+		Name:  "Right",
+		Group: "media",
+		Endpoints: []config.Endpoint{
+			{Kind: config.KindLAN, URL: "http://10.0.0.8:9000"},
+			{Kind: config.KindPublic, URL: "https://right.example.com"},
+		},
+	})
+	if err := cfg.Normalize(); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	page, err := newBuilder(t).Build(cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	body := string(page.Identity)
+
+	left := cardSection(t, body, "left")
+	if !strings.Contains(left, `data-primary="public"`) {
+		t.Errorf("the overriding service should offer public first:\n%s", left)
+	}
+	right := cardSection(t, body, "right")
+	if !strings.Contains(right, `data-primary="lan"`) {
+		t.Errorf("the inheriting service should offer LAN first:\n%s", right)
+	}
+	// The order travels with the card so the script can pick a fallback.
+	if !strings.Contains(right, `data-order="lan,public,mesh"`) {
+		t.Errorf("the inherited order is missing from the card:\n%s", right)
+	}
+}
+
+// cardSection cuts one <article> out of the page, so an assertion about one
+// card cannot pass on markup that belongs to another.
+func cardSection(t *testing.T, body, id string) string {
+	t.Helper()
+	start := strings.Index(body, `data-svc="`+id+`"`)
+	if start < 0 {
+		t.Fatalf("card %q is not on the page", id)
+	}
+	start = strings.LastIndex(body[:start], "<article")
+	end := strings.Index(body[start:], "</article>")
+	if end < 0 {
+		t.Fatalf("card %q has no closing tag", id)
+	}
+	return body[start : start+end]
+}
+
+func TestBuildRendersBrandMarkAndTags(t *testing.T) {
+	cfg := testConfig()
+	cfg.Services[0].Icon = "gitea"
+	cfg.Services[0].Tags = []string{"nashome", "sala"}
+	if err := cfg.Normalize(); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	page, err := newBuilder(t).Build(cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	body := string(page.Identity)
+
+	if !strings.Contains(body, "/assets/logos/gitea.svg?v=") {
+		t.Errorf("the brand mark is missing from the card:\n%s", body)
+	}
+	if !strings.Contains(body, `data-tags="nashome sala"`) {
+		t.Error("the tag list is not on the card, so the filter cannot work")
+	}
+	// The chips carry the tag and how many services hold it.
+	if !strings.Contains(body, `id="tessera-tags"`) || !strings.Contains(body, `data-tag="nashome"`) {
+		t.Error("the filter bar is missing")
+	}
+	if !strings.Contains(body, ">nashome<span class=\"chip__n\">1</span>") {
+		t.Errorf("the chip should carry its count:\n%s", body)
+	}
+}
+
+func TestCardWithoutMarkFallsBackToPictogram(t *testing.T) {
+	cfg := testConfig()
+	cfg.Services[0].Icon = "film"
+	if err := cfg.Normalize(); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	page, err := newBuilder(t).Build(cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	body := string(page.Identity)
+	if strings.Contains(body, "/assets/logos/") && strings.Contains(body, "logos/film.svg") {
+		t.Error("a pictogram name was turned into an asset URL")
+	}
+	if !strings.Contains(body, `class="card__icon"`) {
+		t.Error("the fallback tile is missing")
+	}
+}
+
 func TestBuildFallsBackToTrailingSection(t *testing.T) {
 	b := newBuilder(t)
-	pages, err := b.Build(testConfig())
+	page, err := b.Build(testConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := string(pages[OriginInternal].Identity)
+	body := string(page.Identity)
 	if !strings.Contains(body, ">Other<") {
 		t.Error("a service with an unknown group should land in the trailing section")
 	}
@@ -95,11 +190,11 @@ func TestBuildFallsBackToTrailingSection(t *testing.T) {
 
 func TestGzipIsSmallerAndValid(t *testing.T) {
 	b := newBuilder(t)
-	pages, err := b.Build(testConfig())
+	page, err := b.Build(testConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := pages[OriginInternal]
+	p := page
 	if len(p.Gzip) >= len(p.Identity) {
 		t.Fatalf("gzip (%d) is not smaller than identity (%d)", len(p.Gzip), len(p.Identity))
 	}
@@ -127,7 +222,7 @@ func TestETagIsStableAndContentAddressed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first[OriginInternal].ETag != second[OriginInternal].ETag {
+	if first.ETag != second.ETag {
 		t.Error("ETag changed without a config change")
 	}
 
@@ -136,18 +231,17 @@ func TestETagIsStableAndContentAddressed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if third[OriginInternal].ETag == first[OriginInternal].ETag {
+	if third.ETag == first.ETag {
 		t.Error("ETag did not change with the content")
 	}
 }
 
 func TestServeNegotiatesEncodingAndETag(t *testing.T) {
 	b := newBuilder(t)
-	pages, err := b.Build(testConfig())
+	page, err := b.Build(testConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := pages[OriginInternal]
 
 	t.Run("gzip", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -224,7 +318,7 @@ func TestCacheSwapIsAtomic(t *testing.T) {
 	if cache.Generation() != "gen-1" {
 		t.Fatalf("generation = %q", cache.Generation())
 	}
-	before := cache.Get(OriginInternal)
+	before := cache.Get()
 
 	cfg.Title = "Second"
 	if err := cache.Swap(b, cfg, "gen-2"); err != nil {
@@ -233,7 +327,7 @@ func TestCacheSwapIsAtomic(t *testing.T) {
 	if cache.Generation() != "gen-2" {
 		t.Fatalf("generation after swap = %q", cache.Generation())
 	}
-	if cache.Get(OriginInternal).ETag == before.ETag {
+	if cache.Get().ETag == before.ETag {
 		t.Error("page did not change after the swap")
 	}
 }
@@ -264,11 +358,11 @@ func TestServiceWithoutProbeHasNoStatusDot(t *testing.T) {
 	if err := c.Normalize(); err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
-	pages, err := newBuilder(t).Build(c)
+	page, err := newBuilder(t).Build(c)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	html := string(pages[OriginInternal].Identity)
+	html := string(page.Identity)
 
 	// The card is still there, with a working link.
 	if !strings.Contains(html, `data-svc="sleeps"`) {

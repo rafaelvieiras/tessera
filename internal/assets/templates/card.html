@@ -1,7 +1,7 @@
 {{define "card"}}
-<article class="card" data-svc="{{.ID}}" data-primary="{{.Primary.Kind}}">
+<article class="card" data-svc="{{.ID}}" data-primary="{{.Primary.Kind}}" data-order="{{.Order}}" data-tags="{{.TagsAttr}}">
   <a class="card__main" href="{{.Primary.URL}}" data-main="{{.ID}}">
-    <span class="card__icon">{{.Icon}}</span>
+    {{if .Logo}}<span class="card__icon card__icon--logo"><img src="{{.Logo}}" alt="" width="24" height="24" loading="lazy" decoding="async"></span>{{else}}<span class="card__icon">{{.Icon}}</span>{{end}}
     <span class="card__text">
       <span class="card__name">{{.Name}}</span>
       {{if .Description}}<span class="card__desc">{{.Description}}</span>{{end}}
@@ -13,7 +13,7 @@
     {{end}}
   </div>
   {{if .Tags}}
-  <div class="card__tags">{{range .Tags}}<span class="tag">{{.}}</span>{{end}}</div>
+  <div class="card__tags">{{range .Tags}}<a class="tag" href="#tag={{.}}" data-tag="{{.}}">{{.}}</a>{{end}}</div>
   {{end}}
 </article>
 {{end}}

@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"github.com/rafaelvieiras/tessera/internal/assets"
 	"github.com/rafaelvieiras/tessera/internal/config"
 	"github.com/rafaelvieiras/tessera/internal/icons"
+	"github.com/rafaelvieiras/tessera/internal/logos"
 	"github.com/rafaelvieiras/tessera/internal/probe"
 	"github.com/rafaelvieiras/tessera/internal/render"
 )
@@ -73,6 +73,7 @@ func New(o Options) *Server {
 	s.mux.HandleFunc("POST /api/config/validate", s.handleConfigValidate)
 	s.mux.HandleFunc("POST /api/config/reload", s.handleConfigReload)
 	s.mux.HandleFunc("GET /config.json", s.handleConfigDownload)
+	s.mux.Handle("GET /assets/logos/", s.logoHandler())
 	s.mux.Handle("GET /assets/", s.assetHandler())
 	return s
 }
@@ -85,7 +86,7 @@ func (s *Server) Handler() http.Handler {
 // handlePage serves the document that was rendered when the config last
 // changed. This is the whole hot path: a map lookup, an ETag check, one Write.
 func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
-	s.cache.Get(originOf(r)).Serve(w, r)
+	s.cache.Get().Serve(w, r)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -155,9 +156,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 // understands, so the UI never offers an icon or a kind the server rejects.
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":   s.version,
-		"read_only": s.readOnly,
-		"icons":     icons.Names(),
+		"version":                s.version,
+		"read_only":              s.readOnly,
+		"icons":                  icons.Names(),
+		"logos":                  logos.Names(),
+		"default_endpoint_kinds": []string{config.KindPublic, config.KindLAN, config.KindMesh},
 		"endpoint_kinds": []map[string]string{
 			{"kind": config.KindLAN, "label": "LAN", "hint": "An address that only works inside your network."},
 			{"kind": config.KindMesh, "label": "Mesh", "hint": "An address inside a private overlay network (WireGuard, Tailscale, NetBird)."},
@@ -282,6 +285,19 @@ func (s *Server) handleConfigDownload(w http.ResponseWriter, r *http.Request) {
 
 // assetHandler serves the built editor bundle. The query string carries the
 // content hash, so the response can be cached forever.
+// logoHandler serves the brand marks. They never change under the same URL: the
+// page appends the set version as a query string, so a year of caching is safe.
+func (s *Server) logoHandler() http.Handler {
+	files := http.FileServerFS(logos.Dir())
+	return http.StripPrefix("/assets/logos/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if strings.HasSuffix(r.URL.Path, ".svg") {
+			w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		}
+		files.ServeHTTP(w, r)
+	}))
+}
+
 func (s *Server) assetHandler() http.Handler {
 	files := http.FileServerFS(assets.Dist())
 	return http.StripPrefix("/assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -294,69 +310,6 @@ func (s *Server) assetHandler() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	}))
-}
-
-// originOf decides which endpoint order the page uses. Private and overlay
-// addresses count as internal; everything else is treated as external, which is
-// the safer guess: a public visitor must never be handed an address that only
-// exists in someone's house.
-//
-// The visitor's own address wins over the Host header, because behind a reverse
-// proxy the Host is always the public name while the visitor may well be sitting
-// on the same LAN or overlay as the dashboard.
-func originOf(r *http.Request) render.Origin {
-	if hops := r.Header.Get("X-Forwarded-For"); hops != "" {
-		first, _, _ := strings.Cut(hops, ",")
-		if host := normalizeHost(first); host != "" {
-			if isPrivateHost(host) {
-				return render.OriginInternal
-			}
-			return render.OriginExternal
-		}
-	}
-	if host := normalizeHost(r.RemoteAddr); host != "" && isPrivateHost(host) {
-		return render.OriginInternal
-	}
-	if isPrivateHost(normalizeHost(r.Host)) {
-		return render.OriginInternal
-	}
-	return render.OriginExternal
-}
-
-func normalizeHost(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	if h, _, err := net.SplitHostPort(value); err == nil {
-		return h
-	}
-	return strings.Trim(value, "[]")
-}
-
-func isPrivateHost(host string) bool {
-	if host == "" {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || isOverlay(ip)
-}
-
-// isOverlay reports whether ip belongs to 100.64.0.0/10 (RFC 6598), the range
-// overlay networks such as Tailscale and NetBird hand out. Go's IsPrivate does
-// not cover it.
-func isOverlay(ip net.IP) bool {
-	v4 := ip.To4()
-	if v4 == nil {
-		return false
-	}
-	return v4[0] == 100 && v4[1]&0xc0 == 64
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {

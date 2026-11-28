@@ -59,8 +59,21 @@ type Config struct {
 	// ShowStatus draws the reachability dot on every card.
 	ShowStatus bool `json:"show_status"`
 
+	// Defaults carries what applies to every service unless the service says
+	// otherwise. Nil means "use the built-in defaults".
+	Defaults *Defaults `json:"defaults,omitempty"`
+
 	Groups   []Group   `json:"groups"`
 	Services []Service `json:"services"`
+}
+
+// Defaults are the document-wide knobs a service may override.
+type Defaults struct {
+	// EndpointKind is the endpoint a card offers first. "public" by default:
+	// a public name works from anywhere, while a LAN address only works at
+	// home, and a dashboard that answers the wrong address half the time is
+	// worse than one that takes the slightly slower route always.
+	EndpointKind string `json:"endpoint_kind,omitempty"`
 }
 
 // Theme carries the visual knobs. Everything here is emitted as CSS custom
@@ -87,14 +100,16 @@ type Group struct {
 
 // Service is one card.
 type Service struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Group       string     `json:"group,omitempty"`
-	Description string     `json:"description,omitempty"`
-	Icon        string     `json:"icon,omitempty"`
-	Tags        []string   `json:"tags,omitempty"`
-	Endpoints   []Endpoint `json:"endpoints"`
-	Health      *Health    `json:"health,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Group       string `json:"group,omitempty"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	// EndpointKind overrides defaults.endpoint_kind for this service.
+	EndpointKind string     `json:"endpoint_kind,omitempty"`
+	Tags         []string   `json:"tags,omitempty"`
+	Endpoints    []Endpoint `json:"endpoints"`
+	Health       *Health    `json:"health,omitempty"`
 }
 
 // Endpoint is one way to reach a service. At least one is required; the usual
@@ -130,6 +145,53 @@ type Health struct {
 // down on purpose (scale-to-zero, a machine switched off) is not checked.
 func (s Service) Probing() bool {
 	return s.Health == nil || s.Health.Enabled == nil || *s.Health.Enabled
+}
+
+// PreferredKind is the endpoint kind a card offers first.
+func (c Config) PreferredKind() string {
+	if c.Defaults != nil && c.Defaults.EndpointKind != "" {
+		return c.Defaults.EndpointKind
+	}
+	return KindPublic
+}
+
+// PreferredKind is the endpoint this service offers first, falling back to the
+// document default.
+func (s Service) PreferredKind(fallback string) string {
+	if s.EndpointKind != "" && s.HasKind(s.EndpointKind) {
+		return s.EndpointKind
+	}
+	return fallback
+}
+
+// HasKind reports whether the service carries an endpoint of that kind.
+func (s Service) HasKind(kind string) bool {
+	for _, e := range s.Endpoints {
+		if e.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// KindOrder is the order endpoints are offered in: the preferred kind first,
+// then the rest in a fixed order, so the page never depends on how the file
+// happened to list them.
+func KindOrder(preferred string) []string {
+	out := make([]string, 0, 3)
+	for _, k := range []string{preferred, KindPublic, KindLAN, KindMesh} {
+		dup := false
+		for _, seen := range out {
+			if seen == k {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Default returns a document with one example group and one example service,
@@ -238,6 +300,17 @@ func (c *Config) Normalize() error {
 		c.RefreshSeconds = 3600
 	}
 
+	if c.Defaults != nil {
+		c.Defaults.EndpointKind = strings.ToLower(strings.TrimSpace(c.Defaults.EndpointKind))
+		switch c.Defaults.EndpointKind {
+		case "":
+			c.Defaults.EndpointKind = KindPublic
+		case KindLAN, KindMesh, KindPublic:
+		default:
+			return fmt.Errorf("defaults.endpoint_kind %q: use lan, mesh or public", c.Defaults.EndpointKind)
+		}
+	}
+
 	seenGroup := make(map[string]struct{}, len(c.Groups))
 	for i := range c.Groups {
 		g := &c.Groups[i]
@@ -279,11 +352,9 @@ func (c *Config) Normalize() error {
 			e.Kind = strings.TrimSpace(e.Kind)
 			switch e.Kind {
 			case "":
-				if j == 0 {
-					e.Kind = KindLAN
-				} else {
-					e.Kind = KindPublic
-				}
+				// An endpoint without a kind is the default one: it keeps a
+				// one-endpoint service working without a kind to think about.
+				e.Kind = c.PreferredKind()
 			case KindLAN, KindMesh, KindPublic:
 			default:
 				return fmt.Errorf("services[%d].endpoints[%d]: kind %q: use lan, mesh or public", i, j, e.Kind)
@@ -305,6 +376,16 @@ func (c *Config) Normalize() error {
 			if e.Label == "" {
 				e.Label = DefaultLabel(e.Kind)
 			}
+		}
+		s.EndpointKind = strings.ToLower(strings.TrimSpace(s.EndpointKind))
+		switch s.EndpointKind {
+		case "":
+		case KindLAN, KindMesh, KindPublic:
+			if !s.HasKind(s.EndpointKind) {
+				return fmt.Errorf("services[%d] (%s): endpoint_kind %q but the service has no such endpoint", i, s.Name, s.EndpointKind)
+			}
+		default:
+			return fmt.Errorf("services[%d] (%s): endpoint_kind %q: use lan, mesh or public", i, s.Name, s.EndpointKind)
 		}
 		if s.Health != nil {
 			switch strings.ToUpper(strings.TrimSpace(s.Health.Method)) {

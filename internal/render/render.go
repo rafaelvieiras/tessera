@@ -19,36 +19,15 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/rafaelvieiras/tessera/internal/config"
 	"github.com/rafaelvieiras/tessera/internal/icons"
+	"github.com/rafaelvieiras/tessera/internal/logos"
 )
-
-// Origin is where the visitor came from, as far as the server can tell. It only
-// decides which endpoint of a service is offered first: someone on the local
-// network gets the LAN address, someone arriving from outside gets the public
-// name. Both are always rendered, so a wrong guess costs one click, not a dead
-// link.
-type Origin int
-
-const (
-	// OriginInternal means the browser reached us over a private address.
-	OriginInternal Origin = iota
-	// OriginExternal means the browser reached us over a public one.
-	OriginExternal
-)
-
-var originNames = [...]string{"internal", "external"}
-
-func (o Origin) String() string {
-	if int(o) < len(originNames) {
-		return originNames[o]
-	}
-	return "internal"
-}
 
 // Page is one finished document. Both encodings are precomputed so a request
 // never compresses anything.
@@ -121,10 +100,16 @@ type view struct {
 	Favicon        template.URL
 	ReadOnly       bool
 	RefreshSeconds int
-	EndpointOrder  string
 	ServiceCount   int
 	EndpointCount  int
 	Sections       []section
+	Tags           []tagView
+}
+
+// tagView is one chip of the filter bar.
+type tagView struct {
+	Name  string
+	Count int
 }
 
 type section struct {
@@ -138,9 +123,15 @@ type card struct {
 	Name        string
 	Description string
 	Icon        template.HTML
-	Tags        []string
-	Primary     endpointView
-	Endpoints   []endpointView
+	// Logo is the URL of the brand mark, empty when the service has none.
+	Logo template.URL
+	Tags []string
+	// TagsAttr is the same list flattened for the client-side filter.
+	TagsAttr string
+	// Order is the endpoint order this card wants, preferred kind first.
+	Order     string
+	Primary   endpointView
+	Endpoints []endpointView
 }
 
 type endpointView struct {
@@ -152,21 +143,13 @@ type endpointView struct {
 	WithStatus bool
 }
 
-// Build renders every variant for cfg. Callers swap the result atomically; a
-// build failure leaves the previous pages serving.
-func (b *Builder) Build(cfg config.Config) (map[Origin]*Page, error) {
-	out := make(map[Origin]*Page, len(originNames))
-	for _, o := range []Origin{OriginInternal, OriginExternal} {
-		page, err := b.buildOne(cfg, o)
-		if err != nil {
-			return nil, err
-		}
-		out[o] = page
-	}
-	return out, nil
+// Build renders the page for cfg. Callers swap the result atomically; a build
+// failure leaves the previous page serving.
+func (b *Builder) Build(cfg config.Config) (*Page, error) {
+	return b.buildOne(cfg)
 }
 
-func (b *Builder) buildOne(cfg config.Config, origin Origin) (*Page, error) {
+func (b *Builder) buildOne(cfg config.Config) (*Page, error) {
 	v := view{
 		Title:          cfg.Title,
 		Tagline:        cfg.Tagline,
@@ -182,24 +165,32 @@ func (b *Builder) buildOne(cfg config.Config, origin Origin) (*Page, error) {
 		Favicon:        favicon(cfg.Theme.Accent),
 		ReadOnly:       b.readOnly,
 		RefreshSeconds: cfg.RefreshSeconds,
-		EndpointOrder:  strings.Join(priority(origin), ","),
-		Sections:       b.sections(cfg, origin),
+		Sections:       b.sections(cfg),
 	}
 
 	var count, eps int
+	tagCount := map[string]int{}
 	for _, s := range v.Sections {
 		count += len(s.Cards)
 		for _, c := range s.Cards {
 			eps += len(c.Endpoints)
+			for _, tag := range c.Tags {
+				tagCount[tag]++
+			}
 		}
 	}
 	v.ServiceCount = count
 	v.EndpointCount = eps
+	v.Tags = make([]tagView, 0, len(tagCount))
+	for name, n := range tagCount {
+		v.Tags = append(v.Tags, tagView{Name: name, Count: n})
+	}
+	sort.Slice(v.Tags, func(i, j int) bool { return v.Tags[i].Name < v.Tags[j].Name })
 
 	var buf bytes.Buffer
 	buf.Grow(24 << 10)
 	if err := b.tpl.ExecuteTemplate(&buf, "page.html", v); err != nil {
-		return nil, fmt.Errorf("render %s: %w", origin, err)
+		return nil, fmt.Errorf("render: %w", err)
 	}
 	raw := buf.Bytes()
 
@@ -226,7 +217,7 @@ func (b *Builder) buildOne(cfg config.Config, origin Origin) (*Page, error) {
 // sections collects services under their groups, in the order the config
 // declares the groups. A service whose group does not exist lands in a trailing
 // section instead of disappearing: a typo in the file must not hide a tile.
-func (b *Builder) sections(cfg config.Config, origin Origin) []section {
+func (b *Builder) sections(cfg config.Config) []section {
 	byGroup := make(map[string][]card, len(cfg.Groups)+1)
 	known := make(map[string]struct{}, len(cfg.Groups))
 	for _, g := range cfg.Groups {
@@ -236,7 +227,7 @@ func (b *Builder) sections(cfg config.Config, origin Origin) []section {
 		if _, ok := known[s.Group]; !ok {
 			s.Group = ""
 		}
-		byGroup[s.Group] = append(byGroup[s.Group], toCard(s, origin))
+		byGroup[s.Group] = append(byGroup[s.Group], toCard(cfg, s))
 	}
 
 	out := make([]section, 0, len(cfg.Groups)+1)
@@ -257,15 +248,24 @@ func (b *Builder) sections(cfg config.Config, origin Origin) []section {
 	return out
 }
 
-func toCard(s config.Service, origin Origin) card {
+func toCard(cfg config.Config, s config.Service) card {
 	c := card{
 		ID:          s.ID,
 		Name:        s.Name,
 		Description: s.Description,
 		Icon:        icons.SVG(s.Icon, s.Name),
 		Tags:        s.Tags,
+		TagsAttr:    strings.Join(s.Tags, " "),
 	}
-	order := priority(origin)
+	// The brand mark is an asset, not inline markup: some of them carry
+	// gradients and long paths, and repetition in every response would cost
+	// more than one immutably cached request.
+	if logos.Has(s.Icon) {
+		c.Logo = template.URL("/assets/logos/" + strings.ToLower(strings.TrimSpace(s.Icon)) + ".svg?v=" + logos.Version())
+	}
+	kind := s.PreferredKind(cfg.PreferredKind())
+	order := config.KindOrder(kind)
+	c.Order = strings.Join(order, ",")
 	probed := s.Probing()
 	eps := make([]endpointView, 0, len(s.Endpoints))
 	for _, e := range s.Endpoints {
@@ -284,16 +284,6 @@ func toCard(s config.Service, origin Origin) card {
 	}
 	c.Endpoints = eps
 	return c
-}
-
-// priority is the endpoint order for an origin: a visitor inside the house gets
-// LAN first, a visitor from the internet gets the public name first. Mesh sits
-// in the middle for both, because an overlay address works from either side.
-func priority(o Origin) []string {
-	if o == OriginExternal {
-		return []string{config.KindPublic, config.KindMesh, config.KindLAN}
-	}
-	return []string{config.KindLAN, config.KindMesh, config.KindPublic}
 }
 
 func sortEndpoints(eps []endpointView, order []string) {
@@ -408,43 +398,40 @@ func favicon(value string) template.URL {
 	return template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(s)))
 }
 
-// Cache holds the current pages and swaps them as a unit, so a request can
-// never observe half of an old build and half of a new one.
+// Cache holds the current page and swaps it as a unit, so a request can never
+// observe half of an old build and half of a new one.
 type Cache struct {
-	mu    sync.RWMutex
-	pages map[Origin]*Page
-	gen   string
+	mu   sync.RWMutex
+	page *Page
+	gen  string
 }
 
 // NewCache builds the first generation from cfg.
 func (b *Builder) NewCache(cfg config.Config, gen string) (*Cache, error) {
-	pages, err := b.Build(cfg)
+	page, err := b.Build(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Cache{pages: pages, gen: gen}, nil
+	return &Cache{page: page, gen: gen}, nil
 }
 
-// Swap replaces every page atomically.
+// Swap replaces the page atomically.
 func (c *Cache) Swap(b *Builder, cfg config.Config, gen string) error {
-	pages, err := b.Build(cfg)
+	page, err := b.Build(cfg)
 	if err != nil {
 		return err
 	}
 	c.mu.Lock()
-	c.pages, c.gen = pages, gen
+	c.page, c.gen = page, gen
 	c.mu.Unlock()
 	return nil
 }
 
-// Get returns the page for an origin.
-func (c *Cache) Get(o Origin) *Page {
+// Get returns the current page.
+func (c *Cache) Get() *Page {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if p, ok := c.pages[o]; ok {
-		return p
-	}
-	return c.pages[OriginInternal]
+	return c.page
 }
 
 // Generation is the config generation the cached pages were built from.

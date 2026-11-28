@@ -82,10 +82,11 @@ hand-edited file must be reported, not silently dropped on the next save.
   "version": 1,
   "title": "Tessera",
   "tagline": "Self-hosted services, one tile each",
-  "theme": { "mode": "auto", "accent": "#7dd3fc", "density": "comfortable" },
+  "theme": { "mode": "auto", "accent": "#7dd3fc", "density": "compact" },
   "layout": { "columns": 0 },
   "refresh_seconds": 30,
   "show_status": true,
+  "defaults": { "endpoint_kind": "public" },
   "groups": [{ "id": "media", "name": "Media" }],
   "services": [
     {
@@ -93,7 +94,8 @@ hand-edited file must be reported, not silently dropped on the next save.
       "name": "Media server",
       "group": "media",
       "description": "Movies and shows",
-      "icon": "film",
+      "icon": "plex",
+      "tags": ["nashome", "media"],
       "endpoints": [
         { "kind": "lan", "label": "LAN", "url": "http://10.0.0.5:8096" },
         { "kind": "public", "label": "Public", "url": "https://media.example.com" }
@@ -107,17 +109,29 @@ hand-edited file must be reported, not silently dropped on the next save.
 `docs/CONFIG.md` documents every field, the endpoint kinds and the health-check
 rules. `config.example.json` is a starting point with two services.
 
-### Endpoint kinds
+### Endpoint kinds and which one opens first
 
-| kind | meaning | preferred when the visitor comes from |
-|---|---|---|
-| `lan` | private address, only inside the house | a private/overlay address |
-| `mesh` | address inside a VPN overlay (WireGuard, Tailscale, NetBird) | both, after `lan` |
-| `public` | name reachable from the internet | a public address |
+| kind | meaning |
+|---|---|
+| `lan` | private address, only inside the house |
+| `mesh` | address inside a VPN overlay (WireGuard, Tailscale, NetBird) |
+| `public` | name reachable from the internet |
 
-Both addresses are always rendered. The preference only decides which one the
-tile opens first, and the status poll swaps in the one that answers when the
-preferred one does not.
+The card opens the preferred kind first: `services[].endpoint_kind`, otherwise
+`defaults.endpoint_kind`, which is **`public`** — an address that works away from
+home is worth more than the faster one that does not. Every endpoint is still
+rendered, and the status poll points the tile at whichever one answered.
+
+### Logos, tags and filtering
+
+`icon` names either a brand mark (`logos` in `/api/meta`, served as an
+immutably cached asset) or a pictogram (inlined SVG). Both come from the binary:
+no icon CDN, no URL to rot.
+
+`tags` are free text. The page turns them into a filter bar above the grid
+(`#tag=nashome`) and keeps them on the cards, where they are also links. It is
+plain HTML plus a few lines of inline script: with JavaScript off every card
+stays visible.
 
 ### Editing from outside
 

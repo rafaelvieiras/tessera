@@ -37,9 +37,12 @@
 			svc.tags ??= [];
 			svc.endpoints ??= [];
 			svc.health ??= { enabled: true, method: '', timeout_ms: 0, expect_status: [] };
+			svc.endpoint_kind ??= '';
 			for (const ep of svc.endpoints) ep.probe ??= '';
 		}
 		doc.groups ??= [];
+		doc.defaults ??= {};
+		doc.defaults.endpoint_kind ??= 'public';
 		return doc;
 	}
 
@@ -64,10 +67,12 @@
 				if (!ep.label) delete ep.label;
 			}
 			if (!svc.group) delete svc.group;
+			if (!svc.endpoint_kind) delete svc.endpoint_kind;
 			if (!svc.description) delete svc.description;
 			if (!svc.tags?.length) delete svc.tags;
 		}
 		for (const group of out.groups) if (!group.description) delete group.description;
+		if (!out.defaults?.endpoint_kind) delete out.defaults;
 		if (!out.tagline) delete out.tagline;
 		if (!out.theme.accent) delete out.theme.accent;
 		return out;

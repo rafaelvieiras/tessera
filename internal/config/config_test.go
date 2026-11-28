@@ -31,11 +31,13 @@ func TestDecodeAppliesDefaults(t *testing.T) {
 	if svc.ID != "files" {
 		t.Errorf("id = %q, want slug %q", svc.ID, "files")
 	}
-	if got := svc.Endpoints[0].Kind; got != KindLAN {
-		t.Errorf("first endpoint kind = %q, want lan", got)
+	// An endpoint without a kind is public: the default is the address that
+	// works from anywhere, not the one that only works at home.
+	if got := svc.Endpoints[0].Kind; got != KindPublic {
+		t.Errorf("endpoint kind = %q, want public", got)
 	}
-	if got := svc.Endpoints[0].Label; got != "LAN" {
-		t.Errorf("label = %q, want LAN", got)
+	if got := svc.Endpoints[0].Label; got != "Public" {
+		t.Errorf("label = %q, want Public", got)
 	}
 }
 
@@ -268,5 +270,88 @@ func TestProbingHonoursEnabled(t *testing.T) {
 				t.Fatalf("Probing() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPreferredKindIsPublicByDefault(t *testing.T) {
+	cfg, err := Decode([]byte(`{"version":1,"services":[
+		{"name":"A","endpoints":[{"kind":"lan","url":"http://10.0.0.1"},{"kind":"public","url":"https://a.example"}]}]}`))
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if got := cfg.PreferredKind(); got != KindPublic {
+		t.Fatalf("preferred kind = %q, want public", got)
+	}
+	if got := cfg.Services[0].PreferredKind(cfg.PreferredKind()); got != KindPublic {
+		t.Fatalf("service preferred kind = %q, want public", got)
+	}
+}
+
+func TestDefaultKindIsGlobalAndPerService(t *testing.T) {
+	raw := []byte(`{
+		"version": 1,
+		"defaults": {"endpoint_kind": "lan"},
+		"services": [
+			{"name":"home","endpoints":[{"kind":"lan","url":"http://10.0.0.1"},{"kind":"public","url":"https://a.example"}]},
+			{"name":"away","endpoint_kind":"public","endpoints":[{"kind":"lan","url":"http://10.0.0.2"},{"kind":"public","url":"https://b.example"}]},
+			{"name":"bare","endpoint_kind":"LAN","endpoints":[{"url":"http://10.0.0.3"}]}
+		]
+	}`)
+	cfg, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if got := cfg.PreferredKind(); got != KindLAN {
+		t.Fatalf("global preferred kind = %q, want lan", got)
+	}
+	byID := map[string]Service{}
+	for _, s := range cfg.Services {
+		byID[s.ID] = s
+	}
+	if got := byID["home"].PreferredKind(cfg.PreferredKind()); got != KindLAN {
+		t.Errorf("home = %q, want lan (inherited)", got)
+	}
+	if got := byID["away"].PreferredKind(cfg.PreferredKind()); got != KindPublic {
+		t.Errorf("away = %q, want public (override)", got)
+	}
+	// The kind is folded to lower case, and a lone endpoint inherits it.
+	bare := byID["bare"]
+	if bare.EndpointKind != KindLAN {
+		t.Errorf("bare endpoint_kind = %q, want lan", bare.EndpointKind)
+	}
+	if bare.Endpoints[0].Kind != KindLAN {
+		t.Errorf("bare endpoint kind = %q, want lan", bare.Endpoints[0].Kind)
+	}
+}
+
+func TestEndpointKindMustExistOnTheService(t *testing.T) {
+	_, err := Decode([]byte(`{"version":1,"services":[
+		{"name":"A","endpoint_kind":"lan","endpoints":[{"kind":"public","url":"https://a.example"}]}]}`))
+	if err == nil {
+		t.Fatal("a service pointing at a kind it does not have was accepted")
+	}
+	if !strings.Contains(err.Error(), "no such endpoint") {
+		t.Fatalf("error is not the expected one: %v", err)
+	}
+}
+
+func TestDefaultKindRejectsUnknownValue(t *testing.T) {
+	_, err := Decode([]byte(`{"version":1,"defaults":{"endpoint_kind":"wan"},"services":[]}`))
+	if err == nil {
+		t.Fatal("defaults.endpoint_kind=wan was accepted")
+	}
+}
+
+func TestKindOrderPutsThePreferredKindFirst(t *testing.T) {
+	cases := map[string][]string{
+		KindPublic: {KindPublic, KindLAN, KindMesh},
+		KindLAN:    {KindLAN, KindPublic, KindMesh},
+		KindMesh:   {KindMesh, KindPublic, KindLAN},
+	}
+	for preferred, want := range cases {
+		got := KindOrder(preferred)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("KindOrder(%q) = %v, want %v", preferred, got, want)
+		}
 	}
 }

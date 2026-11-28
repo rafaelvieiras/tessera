@@ -7,28 +7,29 @@ are served from that memory. Everything else in this document is a consequence.
 ## The request path
 
 ```
-config change ──▶ render.Build ──▶ pages[internal] = {identity, gzip, etag}
-                                └─ pages[external] = {identity, gzip, etag}
+config change ──▶ render.Build ──▶ page = {identity, gzip, etag}
                                           │
-GET /  ──▶ originOf(req) ──▶ cache.Get(origin) ──▶ Write(cached bytes)
+GET /  ──▶ cache.Get() ──▶ Write(cached bytes)
 ```
 
-`originOf` reads `X-Forwarded-For` first, then the peer address, then `Host`.
-Private ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, loopback) count
-as internal. The visitor's own address wins over `Host` because behind a reverse
-proxy `Host` is always the public name while the visitor may be on the LAN.
+One page is prebuilt, not one per visitor. Which endpoint a tile opens first is a
+property of the **config** (`services[].endpoint_kind`, then
+`defaults.endpoint_kind`), not of who is looking, so there is nothing left to
+vary at request time. The order still travels with each card as `data-order`, so
+the script can fall back to the endpoint that answered.
 
-Two page variants are prebuilt rather than one because the only thing that varies
-per request is **which endpoint a tile opens first**. Rendering both at build
-time keeps the request path free of string building, template execution and
-allocation.
+An earlier version guessed from the visitor address (`X-Forwarded-For`, peer
+address, `Host`) and prebuilt two variants. It was removed with the default kind
+becoming `public`: a guess that is wrong half the time is worse than a rule that
+is the same for everyone, and the guess cost a second rendering path, a second
+cache slot and a class of bugs that only showed behind a proxy.
 
 ## Why render at build/boot instead of per request
 
 Executing a template per request on a small ARM board costs ~1 ms and allocates
 tens of kilobytes; at 20 cards it is the slowest part of the page by an order of
 magnitude. Prebuilding moves that cost to a moment that happens a few times a day.
-The trade is memory: two pages, two encodings — about 60 KB in total.
+The trade is memory: one page, two encodings — about 30 KB in total.
 
 Gzip is prebuilt for the same reason: compressing on the fly would spend CPU per
 visitor to save bytes that are already compressed in memory.
@@ -93,13 +94,38 @@ when someone clicks Edit. Consequences:
 The module has no `<style>` blocks. Its rules live in the same stylesheet the page
 inlines, so opening the editor never triggers a second stylesheet request.
 
+## Brand marks are assets, pictograms are inline
+
+Every tile shows either a brand mark or a pictogram:
+
+- **Marks** (`internal/logos/logos/*.svg`, embedded) are served from
+  `/assets/logos/<name>.svg?v=<hash of the set>` with `immutable` caching. They
+  are files because a few carry gradients and long paths; repeating them inside
+  every response would cost more than one cached request. The tile behind a mark
+  stays light in both themes, because a mark drawn for a white page disappears on
+  a dark one.
+- **Pictograms** (`internal/icons`) are inlined, because they are a hundred bytes
+  each, they inherit `currentColor`, and an icon font or icon CDN would put a
+  third party on the critical path of a page whose whole point is to load now.
+
+The page therefore has no icon request in its critical path, and behaves the same
+with the network cut, which is what happens the day a dashboard is the only thing
+answering.
+
+## Filtering is a link, not a framework
+
+Tags produce a chip bar of anchors to `#tag=<name>`, and the same anchors on each
+card. An inline script reads the hash and hides what does not match — including
+the group headings left empty. Nothing is fetched, nothing is stored, the back
+button works, and with JavaScript off every card is visible.
+
 ## Memory budget
 
 | what | cost |
 |---|---|
 | Go runtime + HTTP server | ~11 MB |
-| two prebuilt pages, two encodings | ~60 KB |
-| parsed templates and inline SVG set | ~50 KB |
+| one prebuilt page, two encodings | ~30 KB |
+| parsed templates, inline pictograms and brand marks | ~85 KB |
 | probe cache (20 services) | a few KB |
 | editor module (loaded, not mounted) | ~1 MB of compiled code pages |
 

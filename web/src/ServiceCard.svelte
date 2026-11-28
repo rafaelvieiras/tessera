@@ -24,10 +24,29 @@
 
 	<div class="te-grid">
 		<label class="te-field">
-			<span>Icon</span>
+			<span>Logo</span>
 			<select bind:value={svc.icon}>
-				{#each meta?.icons ?? [] as icon}
-					<option value={icon}>{icon}</option>
+				<option value="">(monogram)</option>
+				<optgroup label="Brand marks">
+					{#each meta?.logos ?? [] as logo}
+						<option value={logo}>{logo}</option>
+					{/each}
+				</optgroup>
+				<optgroup label="Pictograms">
+					{#each meta?.icons ?? [] as icon}
+						<option value={icon}>{icon}</option>
+					{/each}
+				</optgroup>
+			</select>
+		</label>
+		<label class="te-field">
+			<span>Endpoint first</span>
+			<select bind:value={svc.endpoint_kind}>
+				<option value="">(page default)</option>
+				{#each kinds as k}
+					{#if hasKind(k.kind)}
+						<option value={k.kind}>{k.label}</option>
+					{/if}
 				{/each}
 			</select>
 		</label>

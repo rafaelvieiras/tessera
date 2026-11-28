@@ -1,5 +1,11 @@
 <script>
 	let { cfg, meta } = $props();
+
+	const kinds = [
+		{ kind: 'public', label: 'Public' },
+		{ kind: 'lan', label: 'LAN' },
+		{ kind: 'mesh', label: 'Mesh' }
+	];
 </script>
 
 <details class="te-sec" open>
@@ -44,6 +50,14 @@
 		<label class="te-field te-field--check">
 			<span>Reachability dots</span>
 			<input type="checkbox" bind:checked={cfg.show_status} />
+		</label>
+		<label class="te-field">
+			<span>Endpoint a card offers first</span>
+			<select bind:value={cfg.defaults.endpoint_kind}>
+				{#each kinds as k}
+					<option value={k.kind}>{k.label}</option>
+				{/each}
+			</select>
 		</label>
 	</div>
 </details>

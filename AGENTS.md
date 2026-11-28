@@ -74,7 +74,8 @@ LLM, and to every artifact in the repository:
 | `internal/probe` | reachability checks with TTL cache and single-flight |
 | `internal/render` | template tree, page cache, gzip, ETag |
 | `internal/httpapi` | routes, origin detection, JSON surface |
-| `internal/icons` | inline SVG set and monogram fallback |
+| `internal/icons` | inline pictogram set and monogram fallback |
+| `internal/logos` | brand marks, one SVG per slug, embedded and served as cached assets |
 | `internal/assets` | embedded templates, stylesheet, status script, built editor |
 | `web` | Svelte 5 source of the editor island; `npm run build` writes into `internal/assets/dist` |
 
@@ -109,3 +110,13 @@ LLM, and to every artifact in the repository:
   `linux/amd64` and `linux/arm64`.
 - The template for Unraid lives in a separate repository; it is edited only when
   the configuration surface (flag, env, port, volume) changes.
+
+## Brand marks
+
+- A mark is an **asset** (`internal/logos/logos/<slug>.svg`), never inline
+  markup: a few carry gradients and long paths, and repeating them in every
+  response costs more than one immutably cached request.
+- A pictogram stays **inline**: tiny, inherits `currentColor`, no request.
+- Marks are the trademarks of their projects and are used to identify them. They
+  are not covered by this repository's MIT license. See
+  `internal/logos/README.md` before adding one.
