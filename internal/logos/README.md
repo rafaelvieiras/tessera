@@ -15,7 +15,7 @@ the mark; any other name falls back to the pictogram set in `internal/icons`.
 | `mymediadb` | MyMediaDB | project brand asset |
 | `open-webui` | Open WebUI | dashboard-icons |
 | `playheadtv` | PlayheadTV | project brand asset (mark cropped from the wordmark) |
-| `plex` | Plex | dashboard-icons |
+| `lyrion` | Lyrion Music Server | dashboard-icons |
 | `router9` | 9router | project brand asset |
 | `tdarr` | Tdarr | dashboard-icons |
 | `tinyfin` | Tinyfin | project brand asset (mark cropped from the wordmark) |
