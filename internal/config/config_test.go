@@ -249,3 +249,24 @@ func TestWatchAppliesExternalChange(t *testing.T) {
 		t.Fatal("watcher never applied the external edit")
 	}
 }
+
+func TestProbingHonoursEnabled(t *testing.T) {
+	on, off := true, false
+	cases := []struct {
+		name   string
+		health *Health
+		want   bool
+	}{
+		{"no health block", nil, true},
+		{"health without enabled", &Health{TimeoutMS: 900}, true},
+		{"enabled true", &Health{Enabled: &on}, true},
+		{"enabled false", &Health{Enabled: &off}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (Service{Health: tc.health}).Probing(); got != tc.want {
+				t.Fatalf("Probing() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

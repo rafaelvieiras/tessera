@@ -250,3 +250,37 @@ func TestHostsAreShort(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceWithoutProbeHasNoStatusDot(t *testing.T) {
+	c := testConfig()
+	off := false
+	c.Services = append(c.Services, config.Service{
+		ID:        "sleeps",
+		Name:      "Sleeps",
+		Group:     "media",
+		Endpoints: []config.Endpoint{{Kind: config.KindLAN, URL: "http://10.0.0.7:3000"}},
+		Health:    &config.Health{Enabled: &off},
+	})
+	if err := c.Normalize(); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	pages, err := newBuilder(t).Build(c)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	html := string(pages[OriginInternal].Identity)
+
+	// The card is still there, with a working link.
+	if !strings.Contains(html, `data-svc="sleeps"`) {
+		t.Fatalf("the card vanished:\n%s", html)
+	}
+	// A probed card carries the dot; this one must not.
+	if strings.Contains(html, `data-svc="left"`) && !strings.Contains(html, `class="ep__dot" data-dot="lan"`) {
+		t.Error("the probed service lost its dot")
+	}
+	start := strings.Index(html, `data-svc="sleeps"`)
+	end := strings.Index(html[start:], "</article>")
+	if section := html[start : start+end]; strings.Contains(section, "ep__dot") {
+		t.Errorf("a service with health.enabled=false still got a dot:\n%s", section)
+	}
+}

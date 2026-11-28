@@ -36,7 +36,7 @@
 		for (const svc of doc.services ?? []) {
 			svc.tags ??= [];
 			svc.endpoints ??= [];
-			svc.health ??= { method: '', timeout_ms: 0, expect_status: [] };
+			svc.health ??= { enabled: true, method: '', timeout_ms: 0, expect_status: [] };
 			for (const ep of svc.endpoints) ep.probe ??= '';
 		}
 		doc.groups ??= [];
@@ -50,7 +50,13 @@
 		// the structured clone algorithm refuses proxies.
 		const out = JSON.parse(JSON.stringify(doc));
 		for (const svc of out.services) {
-			if (!svc.health || (!svc.health.method && !svc.health.timeout_ms && !svc.health.expect_status?.length)) {
+			if (
+				!svc.health ||
+				(svc.health.enabled !== false &&
+					!svc.health.method &&
+					!svc.health.timeout_ms &&
+					!svc.health.expect_status?.length)
+			) {
 				delete svc.health;
 			}
 			for (const ep of svc.endpoints) {

@@ -49,6 +49,13 @@ by a small inline script against `/api/status`:
   listening.
 - Anything below `500` counts as alive, which makes `401` and `403` alive: a
   login wall is a running service. `health.expect_status` overrides that rule.
+- One probe gets 4 s by default (`health.timeout_ms` overrides it). A container
+  on a spinning disk, or behind a TLS handshake it has to redo, can easily take
+  two seconds for the first byte; a tighter cap turns a busy service red.
+- `health.enabled: false` takes a service out of the poll entirely: the card
+  keeps its links and shows no dot, and `/api/status` never mentions it. That is
+  the honest answer for a service that scales to zero — probing it would keep it
+  awake, and reporting it down would be noise.
 
 `show_status: false` and `refresh_seconds: 0` switch the whole mechanism off,
 including the poll.

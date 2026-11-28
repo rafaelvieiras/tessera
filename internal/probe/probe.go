@@ -38,6 +38,12 @@ type Target struct {
 	Health *config.Health
 }
 
+// DefaultTimeout caps one probe when the service does not set its own. It is
+// generous on purpose: a container on a spinning disk or behind a TLS handshake
+// can take a couple of seconds to answer, and a dot that turns red because the
+// server was busy is worse than one that admits the answer was slow.
+const DefaultTimeout = 4 * time.Second
+
 // Checker keeps the last result per URL for TTL, and shares one in-flight
 // request per URL so that a burst of page loads cannot multiply the probes.
 type Checker struct {
@@ -75,7 +81,7 @@ func New(ttl time.Duration, concurrency int) *Checker {
 		// service every 30 s reuses the TCP connection instead of opening one.
 		client: &http.Client{
 			Transport: &http.Transport{
-				DialContext:         (&net.Dialer{Timeout: 1500 * time.Millisecond, KeepAlive: 30 * time.Second}).DialContext,
+				DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 				MaxIdleConns:        64,
 				MaxIdleConnsPerHost: 4,
 				IdleConnTimeout:     90 * time.Second,
@@ -174,7 +180,7 @@ func (c *Checker) check(ctx context.Context, t Target) Result {
 	c.sem <- struct{}{}
 	defer func() { <-c.sem }()
 
-	timeout := 1500 * time.Millisecond
+	timeout := DefaultTimeout
 	if t.Health != nil && t.Health.TimeoutMS > 0 {
 		timeout = time.Duration(t.Health.TimeoutMS) * time.Millisecond
 	}

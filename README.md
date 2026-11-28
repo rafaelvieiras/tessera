@@ -98,7 +98,7 @@ hand-edited file must be reported, not silently dropped on the next save.
         { "kind": "lan", "label": "LAN", "url": "http://10.0.0.5:8096" },
         { "kind": "public", "label": "Public", "url": "https://media.example.com" }
       ],
-      "health": { "method": "HEAD", "timeout_ms": 1500 }
+      "health": { "method": "HEAD", "timeout_ms": 4000 }
     }
   ]
 }

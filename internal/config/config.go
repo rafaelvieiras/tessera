@@ -111,6 +111,10 @@ type Endpoint struct {
 
 // Health tunes the reachability check for one service.
 type Health struct {
+	// Enabled turns the probe off for a service that is down on purpose, such
+	// as one that scales to zero when idle: probing it would wake it up every
+	// minute and its dot would be red the rest of the time. Nil means on.
+	Enabled *bool `json:"enabled,omitempty"`
 	// Method is HEAD by default, falling back to GET when the server refuses
 	// HEAD. Set it to GET to skip the first attempt.
 	Method string `json:"method,omitempty"`
@@ -118,8 +122,14 @@ type Health struct {
 	// "anything below 500", which treats 401 and 403 as alive because a login
 	// wall is still a running service.
 	ExpectStatus []int `json:"expect_status,omitempty"`
-	// TimeoutMS caps a single probe. Zero means 1500 ms.
+	// TimeoutMS caps a single probe. Zero means DefaultTimeoutMS.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
+}
+
+// Probing reports whether the service should be checked. A service that is
+// down on purpose (scale-to-zero, a machine switched off) is not checked.
+func (s Service) Probing() bool {
+	return s.Health == nil || s.Health.Enabled == nil || *s.Health.Enabled
 }
 
 // Default returns a document with one example group and one example service,

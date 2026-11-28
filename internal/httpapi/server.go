@@ -122,6 +122,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	pairs := make([]pair, 0, len(cfg.Services)*2)
 	targets := make([]probe.Target, 0, len(cfg.Services)*2)
 	for _, svc := range cfg.Services {
+		if !svc.Probing() {
+			continue
+		}
 		for _, ep := range svc.Endpoints {
 			t := probe.Target{URL: ep.URL, Health: svc.Health}
 			if ep.Probe != "" {

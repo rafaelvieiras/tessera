@@ -329,3 +329,33 @@ func TestOriginDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusSkipsServicesThatOptOut(t *testing.T) {
+	h := newHarness(t, false)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+
+	cfg := `{"version":1,"title":"T","services":[
+		{"id":"checked","name":"Checked","endpoints":[{"kind":"lan","url":"` + backend.URL + `"}]},
+		{"id":"asleep","name":"Asleep","health":{"enabled":false},
+		 "endpoints":[{"kind":"lan","url":"` + backend.URL + `"}]}]}`
+	resp := h.do(t, http.MethodPut, "/api/config", cfg, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT: %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+
+	body := readBody(t, h.do(t, http.MethodGet, "/api/status", "", nil))
+	var status statusResponse
+	if err := json.Unmarshal([]byte(body), &status); err != nil {
+		t.Fatalf("status is not JSON: %v\n%s", err, body)
+	}
+	if _, ok := status.Services["checked"]; !ok {
+		t.Error("the checked service is missing from the status")
+	}
+	if got, ok := status.Services["asleep"]; ok {
+		t.Errorf("a service with health.enabled=false was probed: %+v", got)
+	}
+}

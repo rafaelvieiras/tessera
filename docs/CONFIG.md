@@ -95,8 +95,9 @@ status poll overrides it when the preferred endpoint does not answer.
 
 | field | default | notes |
 |---|---|---|
+| `enabled` | `true` | `false` stops the probe: the card keeps its links and loses the dot. Use it for a service that is down on purpose, such as one that scales to zero when idle — probing it would wake it every minute and the dot would be red the rest of the time. |
 | `method` | `HEAD`, then `GET` | `HEAD`, `GET` or empty. An empty value tries `HEAD` and retries with `GET` when the server answers `405`/`501`. |
-| `timeout_ms` | `1500` | `0`–`30000`. |
+| `timeout_ms` | `4000` | `0`–`30000`. A cold container behind a TLS handshake can take seconds for the first byte; too small a value paints a healthy service red. |
 | `expect_status` | – | List of accepted codes. When empty, **anything below 500 counts as alive** — a login wall (401/403) is a running service. |
 
 ## Endpoint ordering inside a card
@@ -132,6 +133,19 @@ preferred one is always first and marked as primary.
   "health": { "expect_status": [200] }
 }
 ```
+
+### A service that is down on purpose
+
+```json
+{
+  "name": "Scales to zero",
+  "endpoints": [{ "kind": "public", "url": "https://chat.example.com" }],
+  "health": { "enabled": false }
+}
+```
+
+The card shows the link and no dot, and `/api/status` does not mention the
+service at all.
 
 ### A service that is slow on purpose
 

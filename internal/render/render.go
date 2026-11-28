@@ -266,6 +266,7 @@ func toCard(s config.Service, origin Origin) card {
 		Tags:        s.Tags,
 	}
 	order := priority(origin)
+	probed := s.Probing()
 	eps := make([]endpointView, 0, len(s.Endpoints))
 	for _, e := range s.Endpoints {
 		eps = append(eps, endpointView{
@@ -273,7 +274,7 @@ func toCard(s config.Service, origin Origin) card {
 			Label:      e.Label,
 			URL:        e.URL,
 			Host:       hostOf(e.URL),
-			WithStatus: true,
+			WithStatus: probed,
 		})
 	}
 	sortEndpoints(eps, order)

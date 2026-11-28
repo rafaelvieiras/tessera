@@ -91,6 +91,14 @@
 	<details class="te-sec te-sec--inner">
 		<summary>Health check</summary>
 		<div class="te-grid">
+			<label class="te-field te-field--check">
+				<input
+					type="checkbox"
+					checked={svc.health.enabled !== false}
+					onchange={(e) => (svc.health.enabled = e.currentTarget.checked ? undefined : false)}
+				/>
+				<span>Probe this service</span>
+			</label>
 			<label class="te-field">
 				<span>Method</span>
 				<select bind:value={svc.health.method}>
@@ -100,13 +108,14 @@
 				</select>
 			</label>
 			<label class="te-field">
-				<span>Timeout (ms, 0 = 1500)</span>
+				<span>Timeout (ms, 0 = default)</span>
 				<input type="number" min="0" max="30000" bind:value={svc.health.timeout_ms} />
 			</label>
 		</div>
 		<p class="te-hint">
 			Without a status list, anything below 500 counts as alive: a login wall is still a running
-			service. Leave all of this empty to use the defaults.
+			service. Leave all of this empty to use the defaults. Turn the probe off for a service that
+			is down on purpose, such as one that scales to zero when idle.
 		</p>
 	</details>
 </div>
