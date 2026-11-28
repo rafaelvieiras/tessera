@@ -21,6 +21,9 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	// Embed the IANA time zone database: the container image is scratch, so
+	// without it TZ= would silently fall back to UTC.
+	_ "time/tzdata"
 
 	"github.com/rafaelvieiras/tessera/internal/assets"
 	"github.com/rafaelvieiras/tessera/internal/config"
