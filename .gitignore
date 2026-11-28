@@ -1,0 +1,16 @@
+# Built binary
+/tessera
+/dist
+
+# The config is local state, not source. config.example.json is the template.
+/config.json
+
+# Node
+web/node_modules
+web/.vite
+
+# Editors and OS noise
+.DS_Store
+*.swp
+.idea
+.vscode

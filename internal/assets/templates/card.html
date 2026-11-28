@@ -1,0 +1,19 @@
+{{define "card"}}
+<article class="card" data-svc="{{.ID}}" data-primary="{{.Primary.Kind}}">
+  <a class="card__main" href="{{.Primary.URL}}" data-main="{{.ID}}">
+    <span class="card__icon">{{.Icon}}</span>
+    <span class="card__text">
+      <span class="card__name">{{.Name}}</span>
+      {{if .Description}}<span class="card__desc">{{.Description}}</span>{{end}}
+    </span>
+  </a>
+  <div class="card__eps">
+    {{range .Endpoints}}
+    <a class="ep{{if .Primary}} ep--primary{{end}}" href="{{.URL}}" data-kind="{{.Kind}}" data-url="{{.URL}}" title="{{.URL}}">{{if .WithStatus}}<span class="ep__dot" data-dot="{{.Kind}}"></span>{{end}}<span>{{.Label}}</span><span class="ep__host">{{.Host}}</span></a>
+    {{end}}
+  </div>
+  {{if .Tags}}
+  <div class="card__tags">{{range .Tags}}<span class="tag">{{.}}</span>{{end}}</div>
+  {{end}}
+</article>
+{{end}}

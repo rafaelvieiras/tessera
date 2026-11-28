@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" data-theme="{{.ThemeMode}}" data-density="{{.Density}}"{{if .FixedColumns}} data-columns="fixed"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<meta name="color-scheme" content="{{.ColorScheme}}">
+{{if .Tagline}}<meta name="description" content="{{.Tagline}}">{{end}}
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="{{.Favicon}}">
+<style>{{.Styles}}</style>
+<style>:root{--accent:{{.Accent}}{{if .FixedColumns}};--cols:{{.Columns}}{{end}}}</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1 class="brand">{{.Title}}</h1>
+    {{if .Tagline}}<p class="tagline">{{.Tagline}}</p>{{end}}
+  </div>
+  <div class="top__actions">
+    <span class="pill" id="tessera-status" hidden><span class="ep__dot" data-state="" id="tessera-status-dot"></span><span id="tessera-status-text"></span></span>
+    <button class="btn" id="tessera-edit" type="button"{{if .ReadOnly}} hidden{{end}} aria-haspopup="dialog">Edit</button>
+  </div>
+</header>
+<main>
+{{range .Sections}}
+  <section class="group">
+    <h2 class="group__title">{{.Name}}</h2>
+    {{if .Description}}<p class="group__desc">{{.Description}}</p>{{end}}
+    <div class="grid">
+      {{range .Cards}}{{template "card" .}}{{end}}
+    </div>
+  </section>
+{{end}}
+</main>
+<footer class="foot">
+  <span>{{.ServiceCount}} services · {{.EndpointCount}} endpoints</span>
+  <a href="/config.json" download="tessera.json" title="Download the config as JSON">config.json</a>
+  <a href="/api/config" title="The same config as served to the editor">api</a>
+  <span id="tessera-updated"></span>
+</footer>
+<div id="tessera-editor" hidden></div>
+<div id="tessera-data" hidden data-refresh="{{.RefreshSeconds}}" data-order="{{.EndpointOrder}}" data-editor="/assets/editor.js?v={{.AssetVersion}}"></div>
+<script>{{.StatusScript}}</script>
+</body>
+</html>

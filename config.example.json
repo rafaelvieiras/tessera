@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "title": "Tessera",
+  "tagline": "Self-hosted services, one tile each",
+  "theme": {
+    "mode": "auto",
+    "accent": "#7dd3fc",
+    "density": "comfortable"
+  },
+  "layout": {
+    "columns": 0
+  },
+  "refresh_seconds": 30,
+  "show_status": true,
+  "groups": [
+    {
+      "id": "media",
+      "name": "Media",
+      "description": "Everything that plays something"
+    },
+    {
+      "id": "infra",
+      "name": "Infrastructure"
+    }
+  ],
+  "services": [
+    {
+      "id": "media-server",
+      "name": "Media server",
+      "group": "media",
+      "description": "Movies and shows",
+      "icon": "film",
+      "tags": ["streaming"],
+      "endpoints": [
+        {
+          "kind": "lan",
+          "label": "LAN",
+          "url": "http://10.0.0.5:8096"
+        },
+        {
+          "kind": "public",
+          "label": "Public",
+          "url": "https://media.example.com"
+        }
+      ],
+      "health": {
+        "method": "HEAD",
+        "timeout_ms": 1500
+      }
+    },
+    {
+      "id": "hypervisor",
+      "name": "Hypervisor",
+      "group": "infra",
+      "description": "Host console",
+      "icon": "server",
+      "endpoints": [
+        {
+          "kind": "lan",
+          "label": "LAN",
+          "url": "https://10.0.0.2",
+          "probe": "https://10.0.0.2/login"
+        },
+        {
+          "kind": "mesh",
+          "label": "Mesh",
+          "url": "http://100.64.0.2:8080"
+        }
+      ],
+      "health": {
+        "expect_status": [200, 401, 403],
+        "timeout_ms": 3000
+      }
+    }
+  ]
+}

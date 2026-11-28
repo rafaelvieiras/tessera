@@ -1,0 +1,252 @@
+package render
+
+import (
+	"compress/gzip"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/rafaelvieiras/tessera/internal/assets"
+	"github.com/rafaelvieiras/tessera/internal/config"
+)
+
+func testConfig() config.Config {
+	c := config.Config{
+		Version: 1,
+		Title:   "Home",
+		Tagline: "Tiles",
+		Theme:   config.Theme{Mode: config.ModeDark, Accent: "#22d3ee"},
+		Groups:  []config.Group{{ID: "media", Name: "Media"}},
+		Services: []config.Service{
+			{
+				ID:    "left",
+				Name:  "Left",
+				Group: "media",
+				Icon:  "film",
+				Endpoints: []config.Endpoint{
+					{Kind: config.KindLAN, URL: "http://10.0.0.5:8096"},
+					{Kind: config.KindPublic, URL: "https://left.example.com"},
+				},
+			},
+			{
+				ID:    "orphan",
+				Name:  "Orphan",
+				Group: "does-not-exist",
+				Endpoints: []config.Endpoint{
+					{Kind: config.KindMesh, URL: "http://100.64.0.9:80"},
+				},
+			},
+		},
+	}
+	if err := c.Normalize(); err != nil {
+		panic(err)
+	}
+	return c
+}
+
+func newBuilder(t *testing.T) *Builder {
+	t.Helper()
+	b, err := New(assets.FS, "testhash", false)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return b
+}
+
+func TestBuildPrefersLANWhenInternal(t *testing.T) {
+	b := newBuilder(t)
+	pages, err := b.Build(testConfig())
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	internal := string(pages[OriginInternal].Identity)
+	external := string(pages[OriginExternal].Identity)
+
+	if !strings.Contains(internal, `data-primary="lan"`) {
+		t.Error("internal page should prefer the LAN endpoint")
+	}
+	if !strings.Contains(external, `data-primary="public"`) {
+		t.Error("external page should prefer the public endpoint")
+	}
+	// Both addresses are always rendered, whatever the preference.
+	for _, want := range []string{"http://10.0.0.5:8096", "https://left.example.com"} {
+		if !strings.Contains(internal, want) || !strings.Contains(external, want) {
+			t.Errorf("page is missing %s", want)
+		}
+	}
+}
+
+func TestBuildFallsBackToTrailingSection(t *testing.T) {
+	b := newBuilder(t)
+	pages, err := b.Build(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(pages[OriginInternal].Identity)
+	if !strings.Contains(body, ">Other<") {
+		t.Error("a service with an unknown group should land in the trailing section")
+	}
+	if !strings.Contains(body, ">Orphan<") && !strings.Contains(body, "Orphan") {
+		t.Error("the orphaned service disappeared from the page")
+	}
+}
+
+func TestGzipIsSmallerAndValid(t *testing.T) {
+	b := newBuilder(t)
+	pages, err := b.Build(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pages[OriginInternal]
+	if len(p.Gzip) >= len(p.Identity) {
+		t.Fatalf("gzip (%d) is not smaller than identity (%d)", len(p.Gzip), len(p.Identity))
+	}
+	zr, err := gzip.NewReader(strings.NewReader(string(p.Gzip)))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	raw, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("gunzip: %v", err)
+	}
+	if string(raw) != string(p.Identity) {
+		t.Error("gzip payload does not decode to the identity bytes")
+	}
+}
+
+func TestETagIsStableAndContentAddressed(t *testing.T) {
+	b := newBuilder(t)
+	cfg := testConfig()
+	first, err := b.Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first[OriginInternal].ETag != second[OriginInternal].ETag {
+		t.Error("ETag changed without a config change")
+	}
+
+	cfg.Title = "Changed"
+	third, err := b.Build(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third[OriginInternal].ETag == first[OriginInternal].ETag {
+		t.Error("ETag did not change with the content")
+	}
+}
+
+func TestServeNegotiatesEncodingAndETag(t *testing.T) {
+	b := newBuilder(t)
+	pages, err := b.Build(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pages[OriginInternal]
+
+	t.Run("gzip", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		page.Serve(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("Content-Encoding = %q", got)
+		}
+		if got := rec.Body.Len(); got != len(page.Gzip) {
+			t.Fatalf("body = %d bytes, want the prebuilt gzip length %d", got, len(page.Gzip))
+		}
+	})
+
+	t.Run("identity", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept-Encoding", "br")
+		rec := httptest.NewRecorder()
+		page.Serve(rec, req)
+		if got := rec.Header().Get("Content-Encoding"); got != "" {
+			t.Fatalf("Content-Encoding = %q, want none", got)
+		}
+		if rec.Body.Len() != len(page.Identity) {
+			t.Fatalf("body = %d, want %d", rec.Body.Len(), len(page.Identity))
+		}
+	})
+
+	t.Run("gzip with q=0", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept-Encoding", "gzip;q=0, identity")
+		rec := httptest.NewRecorder()
+		page.Serve(rec, req)
+		if got := rec.Header().Get("Content-Encoding"); got != "" {
+			t.Fatalf("Content-Encoding = %q, want none", got)
+		}
+	})
+
+	t.Run("revalidate", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("If-None-Match", page.ETag)
+		rec := httptest.NewRecorder()
+		page.Serve(rec, req)
+		if rec.Code != http.StatusNotModified {
+			t.Fatalf("status = %d, want 304", rec.Code)
+		}
+		if rec.Body.Len() != 0 {
+			t.Error("304 must not carry a body")
+		}
+	})
+
+	t.Run("head", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodHead, "/", nil)
+		rec := httptest.NewRecorder()
+		page.Serve(rec, req)
+		if rec.Body.Len() != 0 {
+			t.Error("HEAD must not carry a body")
+		}
+		if rec.Header().Get("Content-Length") == "" {
+			t.Error("HEAD should still advertise Content-Length")
+		}
+	})
+}
+
+func TestCacheSwapIsAtomic(t *testing.T) {
+	b := newBuilder(t)
+	cfg := testConfig()
+	cache, err := b.NewCache(cfg, "gen-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache.Generation() != "gen-1" {
+		t.Fatalf("generation = %q", cache.Generation())
+	}
+	before := cache.Get(OriginInternal)
+
+	cfg.Title = "Second"
+	if err := cache.Swap(b, cfg, "gen-2"); err != nil {
+		t.Fatal(err)
+	}
+	if cache.Generation() != "gen-2" {
+		t.Fatalf("generation after swap = %q", cache.Generation())
+	}
+	if cache.Get(OriginInternal).ETag == before.ETag {
+		t.Error("page did not change after the swap")
+	}
+}
+
+func TestHostsAreShort(t *testing.T) {
+	cases := map[string]string{
+		"http://10.0.0.5:8096":         "10.0.0.5:8096",
+		"https://tv.example.com":       "tv.example.com",
+		"https://a.example.com:8443/x": "a.example.com:8443",
+	}
+	for raw, want := range cases {
+		if got := hostOf(raw); got != want {
+			t.Errorf("hostOf(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
