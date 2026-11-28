@@ -46,7 +46,9 @@
 	// clean drops what the operator did not fill in, so the saved file stays
 	// readable instead of carrying empty strings and zeroes everywhere.
 	function clean(doc) {
-		const out = structuredClone(doc);
+		// JSON round-trip, not structuredClone: `cfg` is a Svelte state proxy and
+		// the structured clone algorithm refuses proxies.
+		const out = JSON.parse(JSON.stringify(doc));
 		for (const svc of out.services) {
 			if (!svc.health || (!svc.health.method && !svc.health.timeout_ms && !svc.health.expect_status?.length)) {
 				delete svc.health;
